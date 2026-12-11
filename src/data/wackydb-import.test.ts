@@ -170,10 +170,140 @@ describe("WackyDatabase YAML import", () => {
       candidate,
       new Map([[fishItem.prefab, fishItem]]),
     )
+    const unresolvedWithContext = linkRecipeResult(
+      candidate,
+      new Map([[fishItem.prefab, fishItem]]),
+      { conversionInputsByResult: new Map(), claimedResultPrefabs: new Set() },
+    )
 
     expect(candidate.requireOnlyOneIngredient).toBe(true)
     expect(candidate.requirements).toHaveLength(12)
     expect(unresolved.success).toBe(false)
+    expect(unresolvedWithContext.success).toBe(false)
+  })
+
+  it("links a Recipe_-named record to the single conversion input it crafts", () => {
+    const platter = getData(
+      parseItemYaml(
+        readSourceFile("../../public/data/wackydb/items/Item_MeatPlatter.yml"),
+      ),
+    )
+    const uncookedPlatter = getData(
+      parseItemYaml(
+        readSourceFile(
+          "../../public/data/wackydb/items/Item_MeatPlatterUncooked.yml",
+        ),
+      ),
+    )
+    const candidate = getData(
+      parseRecipeYaml(
+        readSourceFile(
+          "../../public/data/wackydb/recipes/Recipe_Recipe_MeatPlatter.yml",
+        ),
+      ),
+    )
+    const itemsByPrefab = new Map([
+      [platter.prefab, platter],
+      [uncookedPlatter.prefab, uncookedPlatter],
+    ])
+
+    const recipe = getData(
+      linkRecipeResult(candidate, itemsByPrefab, {
+        conversionInputsByResult: new Map([
+          ["MeatPlatter", ["MeatPlatterUncooked"]],
+        ]),
+        claimedResultPrefabs: new Set(),
+      }),
+    )
+    const ambiguous = linkRecipeResult(candidate, itemsByPrefab, {
+      conversionInputsByResult: new Map([
+        ["MeatPlatter", ["MeatPlatterUncooked", "MeatPlatter_alt"]],
+      ]),
+      claimedResultPrefabs: new Set(),
+    })
+
+    expect(recipe).toMatchObject({
+      resultPrefab: "MeatPlatterUncooked",
+      craftingStation: "$piece_preptable",
+      requirements: [
+        { prefab: "BugMeat", amount: 1 },
+        { prefab: "LoxMeat", amount: 1 },
+        { prefab: "HareMeat", amount: 1 },
+      ],
+    })
+    expect(ambiguous.success).toBe(true)
+    if (ambiguous.success) {
+      // The second input prefab is not a known item, so it is not a candidate.
+      expect(ambiguous.data.resultPrefab).toBe("MeatPlatterUncooked")
+    }
+  })
+
+  it("rejects a Recipe_-named record when multiple craftable inputs compete", () => {
+    const platter = getData(
+      parseItemYaml(
+        readSourceFile("../../public/data/wackydb/items/Item_MeatPlatter.yml"),
+      ),
+    )
+    const uncookedPlatter = getData(
+      parseItemYaml(
+        readSourceFile(
+          "../../public/data/wackydb/items/Item_MeatPlatterUncooked.yml",
+        ),
+      ),
+    )
+    const feast = getData(
+      parseItemYaml(
+        readSourceFile("../../public/data/wackydb/items/Item_FeastMeadows.yml"),
+      ),
+    )
+    const candidate = getData(
+      parseRecipeYaml(
+        readSourceFile(
+          "../../public/data/wackydb/recipes/Recipe_Recipe_MeatPlatter.yml",
+        ),
+      ),
+    )
+
+    const ambiguous = linkRecipeResult(
+      candidate,
+      new Map([
+        [platter.prefab, platter],
+        [uncookedPlatter.prefab, uncookedPlatter],
+        [feast.prefab, feast],
+      ]),
+      {
+        conversionInputsByResult: new Map([
+          ["MeatPlatter", ["MeatPlatterUncooked", "FeastMeadows"]],
+        ]),
+        claimedResultPrefabs: new Set(),
+      },
+    )
+
+    expect(ambiguous.success).toBe(false)
+  })
+
+  it("links a Recipe_-named record directly when no conversion input competes", () => {
+    const feast = getData(
+      parseItemYaml(
+        readSourceFile("../../public/data/wackydb/items/Item_FeastMeadows.yml"),
+      ),
+    )
+    const candidate = getData(
+      parseRecipeYaml(
+        readSourceFile(
+          "../../public/data/wackydb/recipes/Recipe_Recipe_FeastMeadows.yml",
+        ),
+      ),
+    )
+
+    const recipe = getData(
+      linkRecipeResult(candidate, new Map([[feast.prefab, feast]]), {
+        conversionInputsByResult: new Map(),
+        claimedResultPrefabs: new Set(),
+      }),
+    )
+
+    expect(recipe.resultPrefab).toBe("FeastMeadows")
   })
 
   it("parses requirement prefabs containing colons and rejects malformed rows", () => {

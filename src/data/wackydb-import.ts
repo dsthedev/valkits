@@ -405,21 +405,91 @@ export function parsePieceYaml(yamlText: string): ImportResult<GamePiece> {
   return { success: true, data: piece.data }
 }
 
+export interface RecipeResultLinkContext {
+  /** Processing-conversion input prefabs keyed by the conversion result prefab. */
+  conversionInputsByResult: ReadonlyMap<string, readonly string[]>
+  /** Result prefabs already claimed by exact-name or verified-alias recipes. */
+  claimedResultPrefabs: ReadonlySet<string>
+}
+
+export function resolveExactRecipeResultPrefab(
+  sourceName: string,
+  itemsByPrefab: ReadonlyMap<string, GameItem>,
+): string | undefined {
+  if (itemsByPrefab.has(sourceName)) return sourceName
+  const aliasedPrefab = verifiedRecipeResultAliases.get(sourceName)
+  return aliasedPrefab && itemsByPrefab.has(aliasedPrefab)
+    ? aliasedPrefab
+    : undefined
+}
+
+function resolveRecipeResultItem(
+  candidate: RecipeCandidate,
+  itemsByPrefab: ReadonlyMap<string, GameItem>,
+  context: RecipeResultLinkContext | undefined,
+): ImportResult<GameItem> {
+  const exactPrefab = resolveExactRecipeResultPrefab(
+    candidate.sourceName,
+    itemsByPrefab,
+  )
+  const exactMatch = exactPrefab ? itemsByPrefab.get(exactPrefab) : undefined
+  if (exactMatch) return { success: true, data: exactMatch }
+
+  const recipeNamePrefix = "Recipe_"
+  if (context && candidate.sourceName.startsWith(recipeNamePrefix)) {
+    const strippedPrefab = candidate.sourceName.slice(recipeNamePrefix.length)
+    const strippedMatch = itemsByPrefab.get(strippedPrefab)
+    if (strippedMatch) {
+      // The export names these recipes after the game's Recipe object. When a
+      // processing conversion produces the named item from exactly one input
+      // that no other recipe crafts, the recipe crafts that input (for
+      // example Recipe_MeatPlatter crafts MeatPlatterUncooked for the oven).
+      const craftableInputs = [
+        ...new Set(context.conversionInputsByResult.get(strippedPrefab) ?? []),
+      ].filter(
+        (inputPrefab) =>
+          inputPrefab !== strippedPrefab &&
+          itemsByPrefab.has(inputPrefab) &&
+          !context.claimedResultPrefabs.has(inputPrefab),
+      )
+      if (craftableInputs.length > 1) {
+        return failure(
+          `Recipe name "${candidate.sourceName}" matches item "${strippedPrefab}", but multiple processing inputs (${craftableInputs.join(", ")}) could be its crafted result.`,
+        )
+      }
+
+      const inputItem =
+        craftableInputs[0] !== undefined
+          ? itemsByPrefab.get(craftableInputs[0])
+          : undefined
+      if (inputItem) return { success: true, data: inputItem }
+
+      if (
+        candidate.requirements.some(
+          (requirement) => requirement.prefab === strippedPrefab,
+        )
+      ) {
+        return failure(
+          `Recipe name "${candidate.sourceName}" matches item "${strippedPrefab}", but the recipe consumes that item.`,
+        )
+      }
+      return { success: true, data: strippedMatch }
+    }
+  }
+
+  return failure(
+    `No item prefab matches recipe name "${candidate.sourceName}".`,
+  )
+}
+
 export function linkRecipeResult(
   candidate: RecipeCandidate,
   itemsByPrefab: ReadonlyMap<string, GameItem>,
+  context?: RecipeResultLinkContext,
 ): ImportResult<GameRecipe> {
-  const directMatch = itemsByPrefab.get(candidate.sourceName)
-  const aliasedPrefab = verifiedRecipeResultAliases.get(candidate.sourceName)
-  const aliasedMatch = aliasedPrefab
-    ? itemsByPrefab.get(aliasedPrefab)
-    : undefined
-  const item = directMatch ?? aliasedMatch
-  if (!item) {
-    return failure(
-      `No item prefab matches recipe name "${candidate.sourceName}".`,
-    )
-  }
+  const resolvedItem = resolveRecipeResultItem(candidate, itemsByPrefab, context)
+  if (!resolvedItem.success) return resolvedItem
+  const item = resolvedItem.data
 
   const recipe = gameRecipeSchema.safeParse({
     resultPrefab: item.prefab,

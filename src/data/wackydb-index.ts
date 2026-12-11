@@ -4,6 +4,7 @@ import {
   parseItemYaml,
   parsePieceYaml,
   parseRecipeYaml,
+  resolveExactRecipeResultPrefab,
   type RecipeCandidate,
 } from "./wackydb-import"
 
@@ -137,9 +138,28 @@ export function indexWackyDbFiles(
 
   const recipes: GameRecipe[] = []
   const recipesByResultPrefab = new Map<string, GameRecipe[]>()
+  const conversionInputsByResult = new Map<string, string[]>()
+  for (const piece of piecesByPrefab.values()) {
+    for (const conversion of piece.processingConversions ?? []) {
+      const inputs = conversionInputsByResult.get(conversion.resultPrefab) ?? []
+      inputs.push(conversion.inputPrefab)
+      conversionInputsByResult.set(conversion.resultPrefab, inputs)
+    }
+  }
+  const claimedResultPrefabs = new Set<string>()
+  for (const { candidate } of recipeCandidates) {
+    const claimedPrefab = resolveExactRecipeResultPrefab(
+      candidate.sourceName,
+      itemsByPrefab,
+    )
+    if (claimedPrefab) claimedResultPrefabs.add(claimedPrefab)
+  }
 
   for (const { path, candidate } of recipeCandidates) {
-    const result = linkRecipeResult(candidate, itemsByPrefab)
+    const result = linkRecipeResult(candidate, itemsByPrefab, {
+      conversionInputsByResult,
+      claimedResultPrefabs,
+    })
     if (!result.success) {
       addDiagnostic(
         diagnostics,
