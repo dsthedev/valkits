@@ -37,6 +37,7 @@ describe("item goal capabilities", () => {
       "Shield",
       "Shoulder",
       "TwoHandedWeapon",
+      "TwoHandedWeaponLeft",
     ]) {
       expect(
         getItemGoalCapabilities(item(`${itemType}Item`, itemType, 1, 4))

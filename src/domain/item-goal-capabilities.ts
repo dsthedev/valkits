@@ -10,6 +10,7 @@ const qualityItemTypes = new Set([
   "Shield",
   "Shoulder",
   "TwoHandedWeapon",
+  "TwoHandedWeaponLeft",
 ])
 
 export interface ItemGoalCapabilities {
